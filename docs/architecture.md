@@ -39,9 +39,9 @@ flowchart LR
     end
 
     subgraph Server["Backend API (backend/)"]
-        MW["Middleware (Helmet, RequestId, Logger, CORS, JSON, Zod, Errors)"]
-        Health["health module (Implemented)"]
-        PlannedMods["auth, rides, admin modules (Planned)"]
+        MW["Middleware (Helmet, RequestId, Logger, CORS, RateLimit, Auth, RBAC, Zod, Errors)"]
+        Health["health module"]
+        CoreMods["auth, rides, admin modules"]
         Prisma["Prisma Client Singleton (config/database.ts)"]
     end
 
@@ -55,9 +55,9 @@ flowchart LR
     TQ --> APIClient
     APIClient -->|"HTTP(S) JSON via VITE_API_URL"| MW
     MW --> Health
-    MW -.->|"Planned"| PlannedMods
+    MW --> CoreMods
     Health --> Prisma
-    PlannedMods -.->|"Planned"| Prisma
+    CoreMods --> Prisma
     Prisma -->|"Parameterized SQL"| PG
 ```
 
@@ -71,28 +71,37 @@ flowchart LR
 ```text
 frontend/src/
 ├── main.tsx                     # React root mount
-├── App.tsx                      # QueryClientProvider + RouterProvider
+├── App.tsx                      # QueryClientProvider + AuthProvider + RouterProvider
 ├── index.css                    # Tailwind v4 @theme tokens (navy/blue palette) & typography
-├── routes/router.tsx            # createBrowserRouter route tree
+├── routes/
+│   ├── router.tsx               # createBrowserRouter route tree
+│   └── ProtectedRoute.tsx       # Role-guarded route wrapper (UX protection)
 ├── lib/
 │   ├── env.ts                   # Zod-validated VITE_API_URL (default /api)
 │   ├── apiClient.ts             # Typed fetch wrapper (timeout, headers, token/401 hooks)
 │   ├── apiError.ts              # ApiError class & centralized error normalization
+│   ├── format.ts                # INR currency, distance, date/time, short ID helpers
 │   ├── queryClient.ts           # TanStack Query defaults (retry skips 4xx)
 │   └── cn.ts                    # clsx + tailwind-merge utility
-├── types/domain.ts              # UserRole, RideStatus, HealthCheckResponse types
+├── types/domain.ts              # UserRole, RideStatus, DTOs & API response types
+├── features/
+│   ├── auth/                    # AuthProvider, sessionStorage token store, LoginPage, roleRoutes
+│   ├── rides/                   # Shared rides.api.ts, rideKeys, RideStatusBadge, RideStatusTimeline
+│   ├── customer/                # CustomerDashboardPage, CreateRidePage, CustomerBookingsPage, CustomerRideDetailPage
+│   ├── driver/                  # DriverDashboardPage, DriverAvailablePage, DriverAssignedPage, DriverRideDetailPage
+│   └── admin/                   # AdminDashboardPage, AdminBookingsPage, AdminRideDetailPage, AdminUsersPage
 ├── components/
 │   ├── ui/                      # Button, Input, Card, Badge, Modal, Loading, Table, States
-│   └── layout/                  # AppLayout, Sidebar, Header, navConfig
+│   └── layout/                  # AppLayout, Sidebar, Header, AccountControls, navConfig
 ├── layouts/                     # PublicLayout, CustomerLayout, DriverLayout, AdminLayout
-└── pages/                       # HomePage, ComponentsShowcasePage (/ui-kit), NotFoundPage,
-                                 # and role placeholder pages
+└── pages/                       # HomePage, ComponentsShowcasePage (/ui-kit), UnauthorizedPage, NotFoundPage
 ```
 
 ### Key Frontend Design Characteristics
 
 - **Separation of concerns:** UI components never call `fetch` directly. Requests flow through `apiClient`, errors are normalized in `apiError.ts`, and server state lives in TanStack Query (`staleTime: 30s`, `refetchOnWindowFocus: true`, skips retries on non-retryable `4xx` responses).
-- **Auth-ready client hooks (no auth implemented yet):** `configureApiClient({ getAccessToken, onUnauthorized })` provides pluggable hooks so the future auth provider can attach Bearer tokens and redirect on `401` without rewriting API callers.
+- **Auth wiring & tab-scoped storage:** `AuthProvider` configures `configureApiClient({ getAccessToken, onUnauthorized })` using tab-scoped `sessionStorage` (`fleetflow.auth.accessToken`) and hydrates the user session via `GET /api/auth/me` on page refresh.
+- **Role-based routing:** `ProtectedRoute` enforces client-side login and `allowedRoles` checks, redirecting unauthenticated users to `/login` and disallowed roles to `/unauthorized` (backed by server-side RBAC on every API call).
 - **Secret isolation:** `vite.config.ts` explicitly sets `envPrefix: 'VITE_'`, ensuring backend secrets can never be bundled into browser assets.
 - **Responsive layout:** `Sidebar` renders as a sticky `w-64` navy rail on `lg+` viewports and an accessible slide-over drawer (with backdrop, Escape key close, scroll lock, and auto-close on navigation) on mobile. `TableContainer` scrolls wide tables horizontally without causing viewport overflow.
 - **State components:** Standardized `LoadingState` (`spinner` or `skeleton`), `EmptyState`, and `ErrorState` (auto-formats `ApiError` and exposes an optional retry action).
@@ -115,27 +124,34 @@ backend/src/
 ├── middleware/
 │   ├── requestId.ts             # X-Request-Id assignment/sanitization
 │   ├── requestLogger.ts         # Dev text logs, JSON logs outside dev, silent in test
+│   ├── authenticate.ts          # Bearer HS256 JWT verification + PostgreSQL user lookup
+│   ├── authorize.ts             # Fail-closed role-based authorization middleware
+│   ├── rateLimiter.ts           # IP-based login rate limiter (10 req / 15 min default)
+│   ├── noStore.ts               # Sets Cache-Control: no-store on sensitive endpoints
 │   ├── validate.ts              # Express 5-safe Zod validation (req.validated)
 │   ├── notFoundHandler.ts       # Forwards NotFoundError (404)
 │   └── errorHandler.ts          # AppError / Zod / JSON / 413 / 500 JSON envelope
 ├── modules/
-│   ├── health/                  # Implemented: GET /api/health (verifies SELECT 1)
-│   ├── auth/                    # Stub: routes, controller, service, repository, validators
-│   ├── rides/                   # Stub: routes, controller, service, repository, validators
-│   └── admin/                   # Stub: routes, controller, service, repository, validators
+│   ├── health/                  # GET /api/health (verifies SELECT 1)
+│   ├── auth/                    # POST /api/auth/login, GET /api/auth/me, POST /api/auth/logout
+│   ├── rides/                   # POST/GET /api/rides, GET /:id, POST /:id/accept, PATCH /:id/status, POST /:id/cancel
+│   └── admin/                   # GET /api/admin/metrics, GET /api/admin/users
 ├── scripts/checkDb.ts           # CLI DB connectivity & core table verifier (`db:check`)
-├── types/express.d.ts           # Request augmentation (`requestId`, `validated`)
+├── types/express.d.ts           # Request augmentation (`requestId`, `validated`, `user`)
 └── utils/
     ├── appError.ts              # AppError + 400/401/403/404/409/429 subclasses
-    └── apiResponse.ts           # sendSuccess, sendCreated, sendError helpers
+    ├── apiResponse.ts           # sendSuccess, sendCreated, sendError helpers
+    ├── fare.ts                  # Integer minor-unit server fare calculation
+    ├── jwt.ts                   # HS256 JWT sign/verify helpers
+    └── rideLifecycle.ts         # Allowed transitions & cancellation state rules
 ```
 
 ### Module Layer Responsibilities
 
 - **Routes:** Map HTTP verbs/paths to middleware and controller functions.
 - **Controllers:** Read validated inputs (`req.validated` / `req.body`) and call services; format HTTP responses via `sendSuccess` / `sendCreated`. No business rules or direct Prisma queries.
-- **Services *(Planned logic)*:** Enforce business rules, ride lifecycle transitions, fare calculation, authorization ownership checks, and `prisma.$transaction` coordination. No Express `req`/`res` objects.
-- **Repositories *(Planned logic)*:** Encapsulate Prisma queries, atomic conditional `updateMany` operations, and aggregate queries with explicit `select` projections.
+- **Services:** Enforce business rules, ride lifecycle transitions, fare calculation, authorization ownership checks, idempotency verification, and `prisma.$transaction` coordination. No Express `req`/`res` objects.
+- **Repositories:** Encapsulate Prisma queries, atomic conditional `updateMany` operations, row-level `SELECT … FOR UPDATE` locking, and aggregate queries with explicit `select` projections.
 
 ### Middleware Pipeline Order (`src/app.ts`)
 
@@ -182,7 +198,7 @@ FleetFlow uses **PostgreSQL** managed via **Prisma ORM `6.19.3`**. Detailed colu
 - **Connection management:** `src/config/database.ts` exports a singleton `PrismaClient` cached on `globalThis` in non-production environments to avoid leaking connection pools during `tsx watch` reloads.
 - **Startup & shutdown lifecycle:** `server.ts` calls `connectDatabase()` (`$connect()` + `SELECT 1`) before binding the HTTP port and calls `disconnectDatabase()` during graceful shutdown on `SIGINT`, `SIGTERM`, `unhandledRejection`, or `uncaughtException`.
 - **Health check:** `GET /api/health` executes `SELECT 1`, returning `200` when healthy or `503 DATABASE_UNAVAILABLE` if PostgreSQL cannot be reached.
-- **Version-controlled migrations:** An initial migration SQL (`prisma/migrations/20261221114500_init/migration.sql`) includes schema DDL plus custom PostgreSQL `CHECK` constraints and partial/expression unique indexes. It has **not yet been applied** to a live PostgreSQL database.
+- **Version-controlled migrations:** Two committed migrations (`20261221114500_init` and `20261221124500_add_ride_idempotency`) include schema DDL, custom PostgreSQL `CHECK` constraints, expression/partial unique indexes, and idempotency columns, and are applied to PostgreSQL via `prisma migrate deploy`.
 
 ---
 
@@ -214,9 +230,7 @@ sequenceDiagram
     Express-->>Browser: JSON response + X-Request-Id header
 ```
 
-### 5.2 Planned Flow — Authenticated Mutation (e.g., `POST /api/rides/:id/accept`)
-
-*(Not yet implemented)*
+### 5.2 Implemented Flow — Authenticated Mutation (`POST /api/rides/:id/accept`)
 
 ```mermaid
 sequenceDiagram
@@ -240,29 +254,29 @@ sequenceDiagram
 
 ---
 
-## 6. Authentication Architecture (Planned)
+## 6. Authentication Architecture
 
-*Authentication endpoints, JWT middleware, and login UI are **planned** and not yet implemented. Only `JWT_SECRET`, `JWT_EXPIRES_IN` validation (`config/env.ts`), `bcrypt` (`6.0.0`), and the seed password-hashing flow exist today.*
+Authentication endpoints, JWT middleware, and login UI are implemented in `backend/src/modules/auth/`, `backend/src/middleware/authenticate.ts`, and `frontend/src/features/auth/`.
 
-- **Endpoints (planned):**
-  - `POST /api/auth/login` — normalize email, fetch user by `email`, verify `bcrypt.compare(password, passwordHash)`, return uniform `401` message (`"Invalid email or password"`) on either mismatch to prevent user enumeration, and issue a signed JWT.
-  - `GET /api/auth/me` — return `{ id, name, email, role }` for the authenticated token holder (never `passwordHash`).
-- **Token design (planned):**
-  - HS256 JWT signed with `JWT_SECRET` (enforced ≥ 32 chars; placeholders rejected in production).
+- **Endpoints:**
+  - `POST /api/auth/login` — normalize email, fetch user by `email`, verify `bcrypt.compare(password, passwordHash)` (falling back to a per-process dummy hash for unknown emails), return uniform `401 INVALID_CREDENTIALS` (`"Invalid email or password."`) on mismatch, and issue a signed JWT. Protected by `createLoginRateLimiter` (`10` attempts / `15` min / IP).
+  - `GET /api/auth/me` — protected by `noStore` and `authenticate`; returns `{ id, name, email, role }` loaded from PostgreSQL (never `passwordHash`).
+  - `POST /api/auth/logout` — stateless logout contract; client clears `sessionStorage` and TanStack Query cache immediately.
+- **Token design:**
+  - `HS256` JWT signed with `JWT_SECRET` (enforced ≥ 32 chars; placeholders rejected in production).
   - Expiry driven by `JWT_EXPIRES_IN` (`1h` default in dev; recommended `15m`–`1h` in prod).
-  - Verification middleware pins `algorithms: ['HS256']` to prevent algorithm confusion attacks.
+  - Verification middleware pins `algorithms: ['HS256']` to prevent algorithm confusion attacks and validates claims with Zod.
 - **Transport trade-off:**
-  - MVP plan uses `Authorization: Bearer <jwt>` plugged into `configureApiClient()` (stored in `localStorage` for SPA refresh persistence and straightforward Supertest integration).
+  - Current implementation uses `Authorization: Bearer <jwt>` stored in tab-scoped `sessionStorage` (`fleetflow.auth.accessToken`), allowing independent role testing across browser tabs and straightforward Supertest integration.
   - **Production upgrade:** Prefer `HttpOnly; Secure; SameSite=Lax` cookies with short-lived access tokens and rotating refresh tokens plus CSRF protection to mitigate XSS token exfiltration.
-- **Brute-force protection (planned):** Add IP-based rate limiting to `POST /api/auth/login` (e.g., `express-rate-limit`).
 
 ---
 
-## 7. Role-Based Access Control (Planned)
+## 7. Role-Based Access Control
 
-*Frontend layouts exist for preview only. Backend `authenticate` and `authorize(...roles)` middleware and ownership checks are **planned** and must never rely on frontend route guards alone.*
+Frontend `ProtectedRoute` guards UX navigation, while backend `authenticate`, `authorize(...roles)` middleware, and service-layer ownership checks enforce authoritative authorization on every API call.
 
-### Planned Permission Matrix
+### Permission Matrix
 
 | Capability / Operation | `CUSTOMER` | `DRIVER` | `ADMIN` |
 | :--- | :--- | :--- | :--- |
@@ -275,18 +289,18 @@ sequenceDiagram
 | Cancel ride before `STARTED` (`POST /api/rides/:id/cancel`) | Own ride only | No (`403`) | Optional future override |
 | Operational metrics & user directory (`/api/admin/*`) | No (`403`) | No (`403`) | Yes |
 
-### Defense-in-Depth Layers (Planned)
+### Defense-in-Depth Layers
 
-1. **Authentication middleware:** Rejects missing, malformed, tampered, or expired JWTs with `401`.
-2. **Role authorization middleware:** Rejects disallowed roles with `403`.
-3. **Service-layer ownership checks:** Confirms `ride.customerId === actor.id` or `ride.driverId === actor.id` before reading or mutating sensitive rides.
-4. **Query scoping:** Non-admin clients cannot override `customerId` or `driverId` query filters on `GET /api/rides`.
+1. **Authentication middleware (`authenticate.ts`):** Rejects missing, malformed, tampered, or expired JWTs with `401` and verifies the account still exists in PostgreSQL.
+2. **Role authorization middleware (`authorize.ts`):** Fails closed and rejects disallowed roles with `403`.
+3. **Service-layer ownership checks (`rides.service.ts`):** Confirms `ride.customerId === actor.id` or `ride.driverId === actor.id` before reading or mutating sensitive rides.
+4. **Query scoping (`rides.service.ts`):** Non-admin clients cannot override `customerId`, `driverId`, `dateFrom`, `dateTo`, or `search` query filters on `GET /api/rides` (`403 FORBIDDEN`).
 
 ---
 
 ## 8. Ride Lifecycle
 
-The `RideStatus` enum and database coherence constraints are already defined in `prisma/schema.prisma` and `migration.sql`. Runtime enforcement inside `rides.service.ts` is **planned**.
+The `RideStatus` enum, database coherence constraints, and runtime state machine (`backend/src/utils/rideLifecycle.ts` + `backend/src/modules/rides/rides.service.ts`) enforce the ride lifecycle end to end.
 
 ```mermaid
 stateDiagram-v2
@@ -304,7 +318,7 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
-### Planned Transition Rules
+### Transition Rules
 
 - **Strict forward steps:** Drivers advance strictly `ACCEPTED → DRIVER_ARRIVING → STARTED → COMPLETED`. Skipping (e.g., `REQUESTED → COMPLETED`, `ACCEPTED → COMPLETED`) or reversing transitions returns `409 Conflict`.
 - **Endpoint separation:** `POST /api/rides/:id/accept` handles `REQUESTED → ACCEPTED`; `PATCH /api/rides/:id/status` handles only `DRIVER_ARRIVING | STARTED | COMPLETED`; `POST /api/rides/:id/cancel` handles pre-`STARTED` cancellations.
@@ -323,6 +337,6 @@ stateDiagram-v2
 | **Prisma `6.19.3` (stable)** | `schema.prisma` with `url = env("DATABASE_URL")` | Self-contained schema without Prisma 7 driver-adapter boilerplate or Prisma 8 RC instability. |
 | **Exact numeric pricing** | `DECIMAL(8,2)` distance, `DECIMAL(10,2)` fare | Prevents IEEE-754 float drift in fares and SQL `SUM(estimated_fare)` revenue metrics. |
 | **Strict env separation** | `CLIENT_URL` CORS allowlist + `envPrefix: 'VITE_'` | Prevents wildcard CORS mistakes and guarantees backend secrets cannot enter the frontend bundle. |
-| **Real-time updates *(Planned)*** | TanStack Query polling first (`5s`–`15s`, paused on hidden tabs / terminal states) | Simple, reliable MVP; can evolve to SSE or WebSockets with Redis Pub/Sub and commit-then-publish fan-out at production scale. |
-| **Idempotent bookings *(Planned)*** | UI disable-on-pending + optional `Idempotency-Key` header | Protects against double-clicks and network retries; requires an optional schema addition (`idempotencyKey`) if persisted in PostgreSQL. |
+| **Real-time updates** | TanStack Query polling (`5s` active rides/queues, `15s` admin views; paused on hidden tabs & terminal states) | Simple, reliable MVP; can evolve to SSE or WebSockets with Redis Pub/Sub and commit-then-publish fan-out at production scale. |
+| **Idempotent bookings** | UI disable-on-pending + `Idempotency-Key` header + SHA-256 `request_fingerprint` persisted in PostgreSQL | Protects against double-clicks and network retries across server restarts (`uq_rides_customer_idempotency_key`). |
 | **TypeScript `~5.9.3` pin** | Avoids TS `7.x` peer mismatch | `typescript-eslint@8.76` supports `>=4.8.4 <6.1.0`. |

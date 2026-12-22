@@ -290,25 +290,25 @@ export function AdminBookingsPage() {
         <>
           <div className="hidden lg:block">
             <TableContainer>
-              <Table className="min-w-[980px]">
+              <Table className="min-w-0">
                 <TableHead>
                   <TableRow>
-                    <TableHeaderCell>Booking ID</TableHeaderCell>
-                    <TableHeaderCell>Customer</TableHeaderCell>
-                    <TableHeaderCell>Driver</TableHeaderCell>
-                    <TableHeaderCell>Pickup</TableHeaderCell>
-                    <TableHeaderCell>Destination</TableHeaderCell>
-                    <TableHeaderCell>Requested</TableHeaderCell>
-                    <TableHeaderCell numeric>Est. Fare</TableHeaderCell>
-                    <TableHeaderCell>Status</TableHeaderCell>
-                    <TableHeaderCell>Created</TableHeaderCell>
-                    <TableHeaderCell className="text-right">Action</TableHeaderCell>
+                    <TableHeaderCell className="px-3">Booking</TableHeaderCell>
+                    <TableHeaderCell className="px-3">Customer</TableHeaderCell>
+                    <TableHeaderCell className="px-3">Driver</TableHeaderCell>
+                    <TableHeaderCell className="px-3">Route</TableHeaderCell>
+                    <TableHeaderCell className="px-3">Schedule</TableHeaderCell>
+                    <TableHeaderCell numeric className="px-3">
+                      Est. Fare
+                    </TableHeaderCell>
+                    <TableHeaderCell className="px-3">Status</TableHeaderCell>
+                    <TableHeaderCell className="px-3 text-right">Action</TableHeaderCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
                   {rides.map((ride) => (
                     <TableRow key={ride.id}>
-                      <TableCell className="whitespace-nowrap">
+                      <TableCell className="px-3 whitespace-nowrap">
                         <Link
                           to={`/admin/bookings/${ride.id}`}
                           className="font-mono text-xs font-medium text-brand-600 hover:text-brand-700"
@@ -317,43 +317,67 @@ export function AdminBookingsPage() {
                           {formatShortRideId(ride.id)}
                         </Link>
                       </TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        <p className="text-sm font-medium text-navy-900">{ride.customer.name}</p>
+                      <TableCell className="max-w-36 px-3">
+                        <p
+                          className="truncate text-sm font-medium text-navy-900"
+                          title={ride.customer.name}
+                        >
+                          {ride.customer.name}
+                        </p>
                         {ride.customer.email && (
-                          <p className="text-xs text-slate-500">{ride.customer.email}</p>
+                          <p
+                            className="truncate text-xs text-slate-500"
+                            title={ride.customer.email}
+                          >
+                            {ride.customer.email}
+                          </p>
                         )}
                       </TableCell>
-                      <TableCell className="whitespace-nowrap">
+                      <TableCell className="max-w-36 px-3">
                         {ride.driver ? (
                           <>
-                            <p className="text-sm text-slate-800">{ride.driver.name}</p>
+                            <p className="truncate text-sm text-slate-800" title={ride.driver.name}>
+                              {ride.driver.name}
+                            </p>
                             {ride.driver.email && (
-                              <p className="text-xs text-slate-500">{ride.driver.email}</p>
+                              <p
+                                className="truncate text-xs text-slate-500"
+                                title={ride.driver.email}
+                              >
+                                {ride.driver.email}
+                              </p>
                             )}
                           </>
                         ) : (
                           <span className="text-xs text-slate-400">Unassigned</span>
                         )}
                       </TableCell>
-                      <TableCell className="max-w-36 truncate" title={ride.pickup}>
-                        {ride.pickup}
+                      <TableCell className="max-w-44 px-3">
+                        <p className="truncate font-medium text-navy-900" title={ride.pickup}>
+                          {ride.pickup}
+                        </p>
+                        <p className="truncate text-xs text-slate-500" title={ride.destination}>
+                          → {ride.destination}
+                        </p>
                       </TableCell>
-                      <TableCell className="max-w-36 truncate" title={ride.destination}>
-                        {ride.destination}
+                      <TableCell className="px-3 whitespace-nowrap tabular-nums">
+                        <p className="text-xs text-slate-700" title="Requested pickup time">
+                          {formatDateTime(ride.requestedAt)}
+                        </p>
+                        <p className="text-[11px] text-slate-400" title="Booking created time">
+                          Created {formatDateTime(ride.createdAt)}
+                        </p>
                       </TableCell>
-                      <TableCell className="text-xs whitespace-nowrap text-slate-600 tabular-nums">
-                        {formatDateTime(ride.requestedAt)}
-                      </TableCell>
-                      <TableCell numeric className="font-medium whitespace-nowrap text-navy-900">
+                      <TableCell
+                        numeric
+                        className="px-3 font-medium whitespace-nowrap text-navy-900"
+                      >
                         {formatCurrency(ride.estimatedFare)}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="px-3 whitespace-nowrap">
                         <RideStatusBadge status={ride.status} size="sm" />
                       </TableCell>
-                      <TableCell className="text-xs whitespace-nowrap text-slate-500 tabular-nums">
-                        {formatDateTime(ride.createdAt)}
-                      </TableCell>
-                      <TableCell className="text-right whitespace-nowrap">
+                      <TableCell className="px-3 text-right whitespace-nowrap">
                         <Link
                           to={`/admin/bookings/${ride.id}`}
                           className="inline-flex items-center gap-1 text-xs font-medium text-brand-600 hover:text-brand-700"

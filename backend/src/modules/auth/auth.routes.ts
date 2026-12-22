@@ -3,6 +3,7 @@ import {
   authenticate,
   createLoginRateLimiter,
   type LoginRateLimitOptions,
+  noStore,
   validateRequest,
 } from '../../middleware/index.js';
 import { loginHandler, logoutHandler, meHandler } from './auth.controller.js';
@@ -17,7 +18,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
   const loginRateLimiter = createLoginRateLimiter(options.loginRateLimit);
 
   router.post('/login', loginRateLimiter, validateRequest({ body: loginBodySchema }), loginHandler);
-  router.get('/me', authenticate, meHandler);
+  router.get('/me', noStore, authenticate, meHandler);
   router.post('/logout', logoutHandler);
 
   return router;

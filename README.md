@@ -1,8 +1,37 @@
 # FleetFlow
 
-Mini Fleet Booking and Tracking Platform built as a modular monolith with an independent React frontend and Express backend.
+Mini Fleet Booking and Tracking Platform built as a modular monolith with an independent React SPA (`frontend/`), an independent Express 5 REST API (`backend/`), and PostgreSQL (`prisma/schema.prisma`).
 
-> Current status: **Sprint 1–3 implemented.** Authentication & RBAC, Customer/Driver/Admin workspaces, atomic ride acceptance, lifecycle audit history, idempotent ride creation, and automated unit + integration tests are implemented.
+## Problem Overview
+
+FleetFlow coordinates ride bookings across three user roles:
+
+- **Customer:** Authenticate, request a ride with pickup/destination/distance/date-time/notes, view bookings and chronological status history, and cancel rides before they start.
+- **Driver:** Authenticate, view unassigned `REQUESTED` rides, atomically accept a single active ride, and advance it step by step through `ACCEPTED → DRIVER_ARRIVING → STARTED → COMPLETED`.
+- **Administrator:** Monitor operational metrics (total, requested, active, completed, cancelled rides, and completed-ride revenue), filter and search all bookings, inspect ride histories, and view the user directory.
+
+## Technology Stack
+
+- **Frontend:** React `19.3`, TypeScript `~5.9`, Vite `8.4`, Tailwind CSS `4.3`, React Router `8.5`, TanStack Query `5.108`, React Hook Form `7.94`, Zod `4.6`, Lucide React
+- **Backend:** Node.js `22+` (ESM), Express `5.3`, TypeScript `~5.9`, Zod `4.6`, Prisma ORM `6.19`, `jsonwebtoken` (`HS256`), `bcrypt`, `helmet`, `cors`, `express-rate-limit`
+- **Database:** PostgreSQL `15+` (Docker Compose `postgres:16-alpine` locally, Neon PostgreSQL in production)
+- **Testing & Tooling:** Vitest `5.1`, `@vitest/coverage-v8`, Supertest `7.3`, ESLint `10.17`, Prettier `3.10`
+
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    Frontend["Frontend SPA (React + Vite + TanStack Query + RHF/Zod)"]
+    API["Express 5 API Layer (Helmet, CORS, Rate Limit, JWT Auth, RBAC, Zod)"]
+    Logic["Business Logic Services (Auth, Rides State Machine, Fare Calc, Admin Metrics)"]
+    DB[("PostgreSQL 16 (users, rides, ride_status_history)")]
+
+    Frontend -->|"HTTPS JSON + Bearer JWT + Idempotency-Key"| API
+    API --> Logic
+    Logic -->|"Prisma Transactions & Constraints"| DB
+```
+
+*External services: None in the core MVP (map/geocoding APIs, WebSockets, and payment gateways are intentionally omitted; see [Assumptions](#assumptions) and [Features Not Completed](#features-not-completed)).*
 
 ## Repository Structure
 
@@ -10,34 +39,30 @@ Mini Fleet Booking and Tracking Platform built as a modular monolith with an ind
 fleetflow/
 ├── frontend/          # React + Vite + TypeScript + Tailwind CSS SPA (independent dependencies)
 ├── backend/           # Node.js + Express + TypeScript + Prisma API (independent dependencies)
-├── docs/              # Architecture, database design, and setup documentation
+├── docs/              # Architecture, database design, setup guide, and verification screenshots
 │   ├── architecture.md
 │   ├── database-design.md
 │   └── development-setup.md
 ├── scripts/
 │   └── dev.mjs        # Zero-dependency cross-platform concurrent dev runner
-├── .vscode/           # VS Code workspace settings and recommended extensions
 ├── docker-compose.yml # Optional local PostgreSQL 16 service
-├── package.json       # Root convenience scripts (no hoisted workspace dependencies)
-├── .editorconfig      # Consistent formatting defaults across editors
-├── .gitignore         # Excludes .env*, secret files, node_modules, and build artifacts
-└── README.md
+└── package.json       # Root convenience scripts (no hoisted workspace dependencies)
 ```
 
-`frontend/` and `backend/` each maintain their own `package.json`, `package-lock.json`, and `node_modules/` directories.
+---
 
-## Prerequisites
+## Local Setup Instructions
 
-- **Node.js** 22+ (developed with Node v26)
-- **npm** 10+ (developed with npm v12)
-- **PostgreSQL** 15+ (local installation, managed cloud DB, or Docker Desktop with `docker-compose.yml`)
+### Prerequisites
+
+- **Node.js** `22+`
+- **npm** `10+`
+- **PostgreSQL** `15+` (local PostgreSQL or Docker Desktop with `docker-compose.yml`)
 - **Git**
 
-## Setup
+### 1. Install Dependencies
 
-### 1. Install dependencies
-
-From the `fleetflow/` directory:
+From `fleetflow/`:
 
 ```bash
 npm run install:all
@@ -50,7 +75,7 @@ cd frontend && npm install
 cd ../backend && npm install
 ```
 
-### 2. Configure environment files
+### 2. Configure Environment Variables
 
 Copy the example templates (never commit real `.env` files):
 
@@ -59,15 +84,44 @@ cp backend/.env.example backend/.env
 cp frontend/.env.example frontend/.env
 ```
 
-*(PowerShell: use `Copy-Item backend\.env.example backend\.env` and `Copy-Item frontend\.env.example frontend\.env`.)*
+*(PowerShell: `Copy-Item backend\.env.example backend\.env` and `Copy-Item frontend\.env.example frontend\.env`.)*
 
-Generate a strong `JWT_SECRET` for `backend/.env`:
+Generate a random `JWT_SECRET` (at least 32 characters) for `backend/.env`:
 
 ```bash
 node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"
 ```
 
-### 3. Start PostgreSQL & run migrations (optional local Docker)
+#### Backend (`backend/.env`)
+
+Validated on startup with Zod in `backend/src/config/env.ts`:
+
+| Variable | Required | Dev Default | Example / Placeholder | Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| `DATABASE_URL` | **Yes** | *(none)* | `postgresql://<USER>:<PASS>@localhost:5432/fleetflow?schema=public` | PostgreSQL runtime connection string (Neon pooled URL in prod). |
+| `DIRECT_URL` | **Yes** (Prisma CLI) | *(none)* | `postgresql://<USER>:<PASS>@localhost:5432/fleetflow?schema=public` | Direct unpooled PostgreSQL URL for `prisma migrate deploy`. |
+| `JWT_SECRET` | **Yes** | *(none)* | `<random-48-byte-base64url-string>` | `HS256` signing key (placeholders rejected in `production`). |
+| `JWT_EXPIRES_IN` | No | `1h` | `1h` (e.g., `15m`, `1h`, `24h`) | Access token lifetime. |
+| `PORT` | No | `4000` | `4000` | HTTP port for Express. |
+| `CLIENT_URL` | **Yes in prod** | `http://localhost:5173` | `http://localhost:5173` | Comma-separated allowed CORS origins (no trailing `/`, no `*`). |
+| `NODE_ENV` | No | `development` | `development` \| `test` \| `production` | Logging format, error detail exposure, and prod checks. |
+| `JSON_BODY_LIMIT` | No | `100kb` | `100kb` | Max JSON/urlencoded request body size. |
+| `TRUST_PROXY` | No | `false` | `false` (`true` behind reverse proxy) | Express `trust proxy` setting. |
+| `DEMO_USER_PASSWORD` | Prod seed only | Dev fallback | `<your-demo-password>` (min 8 chars) | Password used by `npm run db:seed`. Required in `production`. |
+| `BCRYPT_SALT_ROUNDS` | No | `10` | `10` (`10–14`) | bcrypt cost factor for `npm run db:seed`. |
+| `SEED_SAMPLE_RIDES` | No | `false` in prod | `false` | Opt-in to seed sample rides in `production` (always seeded in dev). |
+
+#### Frontend (`frontend/.env`)
+
+Validated via Zod in `frontend/src/lib/env.ts` (`envPrefix: 'VITE_'` blocks non-`VITE_` secrets from browser bundles):
+
+| Variable | Required | Dev Default | Example / Placeholder | Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| `VITE_API_URL` | No (required for split prod) | `/api` | `http://localhost:4000/api` | Base URL for all backend API requests (no trailing `/`). |
+
+### 3. Database Migration and Seeding
+
+Start PostgreSQL (e.g., via Docker Compose), apply committed migrations, seed demo data, and verify connectivity:
 
 ```bash
 docker compose up -d
@@ -76,147 +130,330 @@ npm run db:seed
 npm run db:check
 ```
 
-## Environment Variables
+> **Note:** Always use `npm run db:deploy` (`prisma migrate deploy`) rather than `prisma db push` so custom PostgreSQL `CHECK` constraints and partial unique indexes in `backend/prisma/migrations/` are applied.
 
-> **Security rule:** Never commit `.env`, `.env.local`, `.env.production`, or private keys. `.gitignore` excludes `.env`, `.env.*` (keeping only `.env.example` / `.env.*.example`), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, and `secrets/`.
+### 4. Running Frontend and Backend
 
-### Backend (`backend/.env`)
+```bash
+# Run both Express (:4000) and Vite (:5173) concurrently
+npm run dev
 
-Validated on startup with Zod in `backend/src/config/env.ts`. Missing or invalid required variables immediately abort startup with a clear error message (without printing secret values).
+# Or run independently:
+npm run dev:backend
+npm run dev:frontend
+```
 
-| Variable | Required | Dev Default | Format / Example | Purpose |
-| :--- | :--- | :--- | :--- | :--- |
-| `DATABASE_URL` | **Yes** | *(none)* | `postgresql://USER:PASS@HOST:5432/DB?schema=public` | PostgreSQL runtime connection string (use Neon **pooled** URL in production). |
-| `DIRECT_URL` | **Yes** (Prisma CLI) | *(none)* | `postgresql://USER:PASS@HOST:5432/DB?schema=public` | Direct (unpooled) PostgreSQL URL for `prisma migrate deploy` (use Neon **direct** URL in production). |
-| `JWT_SECRET` | **Yes** | *(none)* | Random string, min 32 chars | Signing key for JWTs. Placeholder values are rejected in `production`. |
-| `JWT_EXPIRES_IN` | No (recommended explicit) | `1h` | `<n><s\|m\|h\|d>` (e.g., `15m`, `1h`, `24h`) | Access token lifetime. |
-| `PORT` | No | `4000` | Integer `1–65535` | HTTP port the Express server binds to. |
-| `CLIENT_URL` | **Yes in prod** | `http://localhost:5173` | Single or comma-separated `http(s)` origins (no trailing `/`, no `*`) | CORS allowlist for the frontend SPA. |
-| `NODE_ENV` | No | `development` | `development` \| `test` \| `production` | Controls logging format, error detail exposure, and strict prod checks. |
-| `JSON_BODY_LIMIT` | No | `100kb` | Size string (e.g., `100kb`) | Maximum JSON/urlencoded request body size. |
-| `TRUST_PROXY` | No | `false` | `true` \| `false` \| `1` \| `0` | Enable behind a reverse proxy / PaaS load balancer. |
-| `DEMO_USER_PASSWORD` | Prod seed only | Dev-only fallback | String, min 8 chars | Password used by `npm run db:seed`. Required when `NODE_ENV=production`. |
-| `BCRYPT_SALT_ROUNDS` | No | `10` | Integer `10–14` | bcrypt cost factor for `npm run db:seed`. |
-| `SEED_SAMPLE_RIDES` | No | `false` in prod | `true` \| `false` | Opt-in to seed sample rides in production (always seeded in dev). |
+Production build commands:
 
-### Frontend (`frontend/.env`)
+```bash
+npm run build           # Builds backend (dist/) and frontend (dist/)
+npm --prefix backend start
+```
 
-Validated with Zod in `frontend/src/lib/env.ts`. Vite is configured with `envPrefix: 'VITE_'`, so backend secrets can **never** be injected into the browser bundle.
+### 5. Automated Testing & Quality Checks
 
-> **Important:** Every `VITE_*` value is compiled into static public JavaScript. Never place database URLs, JWT secrets, or private API keys in `frontend/.env`.
+The backend test suite uses Vitest + Supertest against PostgreSQL (`72` unit and integration tests across `9` files):
 
-| Variable | Required | Dev Default | Format / Example | Purpose |
-| :--- | :--- | :--- | :--- | :--- |
-| `VITE_API_URL` | No (required for split-domain prod) | `/api` | `http://localhost:4000/api` or `https://api.example.com/api` | Base URL for all backend API requests (including `/api`, no trailing `/`). |
+```bash
+npm --prefix backend test
+npm --prefix backend run test:coverage
+```
 
-### Development vs Production Settings
+TypeScript, ESLint, and Prettier checks:
 
-| Setting | Development | Production |
+```bash
+npm run typecheck
+npm run lint
+npm run format:check
+```
+
+---
+
+## Demo Accounts (Local Development)
+
+`npm run db:seed` idempotently provisions three demo accounts and four sample rides (`REQUESTED`, `ACCEPTED`, `COMPLETED`, `CANCELLED`):
+
+| Role | Email | Password Configuration |
 | :--- | :--- | :--- |
-| `NODE_ENV` | `development` (readable logs, error message details) | `production` (JSON logs, sanitized `500` errors) |
-| `CLIENT_URL` | `http://localhost:5173` | Explicit HTTPS origin(s), e.g., `https://fleetflow.example.com` (startup fails if unset) |
-| `JWT_SECRET` | Local random 32+ char secret | Unique cryptographically random 48-byte secret (placeholders rejected) |
-| `JWT_EXPIRES_IN` | `1h` (convenient local testing) | Short-lived, e.g., `15m`–`1h` |
-| `DATABASE_URL` | Local PostgreSQL / Docker Compose | Managed PostgreSQL with SSL (e.g., `?sslmode=require`) |
-| `TRUST_PROXY` | `false` | `true` behind PaaS proxy / load balancer |
-| `DEMO_USER_PASSWORD` | Optional (dev-only fallback if unset) | Never use default; omit demo seeding in real prod |
-| `VITE_API_URL` | `http://localhost:4000/api` (or `/api` via Vite proxy) | `https://api.your-domain.example/api` |
+| `CUSTOMER` | `customer@fleetflow.demo` | Set `DEMO_USER_PASSWORD` in `backend/.env` before seeding (in non-production, `seed.ts` uses its documented dev-only fallback when unset). |
+| `DRIVER` | `driver@fleetflow.demo` | Same `DEMO_USER_PASSWORD` configured at seed time. |
+| `ADMIN` | `admin@fleetflow.demo` | Same `DEMO_USER_PASSWORD` configured at seed time. |
 
-### Configuring Environment Variables on Deployment Platforms
+*Do not commit real passwords or `.env` files to version control.*
+
+---
+
+## Authentication, RBAC, Lifecycle & Concurrency
+
+### Authentication & Role-Based Access Control (RBAC)
+- `POST /api/auth/login` normalizes email, verifies password hashes with `bcrypt` (using a dummy hash comparison on unknown emails to prevent user enumeration), and issues an `HS256` JWT. Login is rate-limited (`10` attempts per `15` minutes per IP).
+- `authenticate` middleware verifies the JWT (`algorithms: ['HS256']`) and queries PostgreSQL on every request so deleted accounts or downgraded roles take effect immediately.
+- `authorize(...roles)` middleware enforces role access on the backend regardless of frontend route guards (`ProtectedRoute`). Resource ownership (`customerId` / `driverId`) is checked in `rides.service.ts`.
+- On the frontend, tokens are stored in tab-scoped `sessionStorage` (`fleetflow.auth.accessToken`) and cleared on logout or `401` responses.
+
+### Ride Lifecycle & Concurrency Protection
+- **Supported lifecycle:** `REQUESTED → ACCEPTED → DRIVER_ARRIVING → STARTED → COMPLETED`
+- **Cancellation:** Customers may cancel their own ride while in `REQUESTED`, `ACCEPTED`, or `DRIVER_ARRIVING` (`POST /api/rides/:id/cancel` using `SELECT … FOR UPDATE`). Cancellations after `STARTED` or on terminal states (`COMPLETED`, `CANCELLED`) return `409 Conflict`.
+- **Invalid transitions:** Skipping steps (e.g., `REQUESTED → COMPLETED`, `ACCEPTED → COMPLETED`) or reversing transitions returns `409 CONFLICT_INVALID_TRANSITION` (or `403` for unassigned drivers) without modifying the database.
+- **Audit history:** Every valid creation and state transition appends an immutable row to `ride_status_history` inside the same PostgreSQL transaction as the `rides` write.
+- **Atomic ride acceptance:** `POST /api/rides/:id/accept` executes an atomic conditional update (`WHERE id = $id AND status = 'REQUESTED' AND driver_id IS NULL`) inside `prisma.$transaction`. Under concurrent requests, only one driver receives `200 OK`; competing drivers receive `409 CONFLICT_RIDE_NOT_AVAILABLE`. A PostgreSQL partial unique index (`uq_rides_driver_single_active`) also enforces at most one active ride (`ACCEPTED | DRIVER_ARRIVING | STARTED`) per driver.
+- **Duplicate submission protection:** The UI disables the submit button while pending and attaches an `Idempotency-Key` header. The backend persists `(customer_id, idempotency_key)` with a SHA-256 `request_fingerprint` so identical retries replay `200` (`idempotentReplay: true`) and mismatched payloads return `409 IDEMPOTENCY_KEY_REUSED`.
+
+---
+
+## API Documentation
+
+All API routes are prefixed with `/api`. Protected endpoints require `Authorization: Bearer <accessToken>` and return `Cache-Control: no-store`.
+
+Error responses share a centralized envelope:
+
+```json
+{
+  "success": false,
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Request validation failed.",
+    "details": [{ "path": "body.pickup", "message": "Pickup location is required." }],
+    "requestId": "a7e876ff-e2f7-4562-b065-2af0d75e1c72"
+  }
+}
+```
+
+### 1. `POST /api/auth/login`
+- **Auth:** Public (rate-limited: 10 requests / 15 min / IP)
+- **Request Body:**
+  ```json
+  {
+    "email": "customer@fleetflow.demo",
+    "password": "<user-password>"
+  }
+  ```
+- **Success (`200 OK`):**
+  ```json
+  {
+    "success": true,
+    "message": "Login successful.",
+    "data": {
+      "accessToken": "<jwt>",
+      "tokenType": "Bearer",
+      "expiresIn": "1h",
+      "expiresInSeconds": 3600,
+      "expiresAt": "2026-12-22T13:30:00.000Z",
+      "user": {
+        "id": "567ad661-1032-4077-9080-7acd9dc33f55",
+        "name": "Demo Customer",
+        "email": "customer@fleetflow.demo",
+        "role": "CUSTOMER"
+      }
+    }
+  }
+  ```
+- **Errors:** `400 VALIDATION_ERROR`, `401 INVALID_CREDENTIALS`, `429 TOO_MANY_REQUESTS`
+
+### 2. `POST /api/rides`
+- **Auth:** `CUSTOMER` (`Bearer JWT`); optional `Idempotency-Key` header
+- **Request Body:**
+  ```json
+  {
+    "pickup": "Central Station Gate 2",
+    "destination": "Tech Park Tower B",
+    "estimatedDistance": 12.5,
+    "requestedAt": "2026-12-22T15:30:00.000Z",
+    "notes": "Waiting near north bay."
+  }
+  ```
+- **Success (`201 Created`, or `200 OK` on idempotent replay):**
+  ```json
+  {
+    "success": true,
+    "message": "Ride request created.",
+    "data": {
+      "ride": {
+        "id": "25e06106-f818-4d81-968f-9a284ceb8c96",
+        "customerId": "567ad661-1032-4077-9080-7acd9dc33f55",
+        "driverId": null,
+        "pickup": "Central Station Gate 2",
+        "destination": "Tech Park Tower B",
+        "estimatedDistance": 12.5,
+        "estimatedFare": 237.5,
+        "status": "REQUESTED",
+        "requestedAt": "2026-12-22T15:30:00.000Z",
+        "notes": "Waiting near north bay.",
+        "createdAt": "2026-12-22T12:30:00.000Z",
+        "updatedAt": "2026-12-22T12:30:00.000Z",
+        "customer": { "id": "567ad661-1032-4077-9080-7acd9dc33f55", "name": "Demo Customer" },
+        "driver": null
+      },
+      "idempotentReplay": false
+    }
+  }
+  ```
+- **Errors:** `400 VALIDATION_ERROR`, `401 UNAUTHORIZED`, `403 FORBIDDEN`, `409 IDEMPOTENCY_KEY_REUSED`
+
+### 3. `GET /api/rides`
+- **Auth:** `CUSTOMER | DRIVER | ADMIN` (`Bearer JWT`)
+- **Query Params:**
+  - `CUSTOMER`: `status`, `page`, `limit` (scoped to own `customerId`)
+  - `DRIVER`: `scope` (`available` | `assigned`), `status`, `page`, `limit`
+  - `ADMIN`: `status`, `driverId`, `customerId`, `dateFrom` (`YYYY-MM-DD`), `dateTo` (`YYYY-MM-DD`), `search`, `page`, `limit` (`1–100`)
+- **Success (`200 OK`):**
+  ```json
+  {
+    "success": true,
+    "data": {
+      "rides": [/* RideDto[] */],
+      "total": 4
+    },
+    "meta": { "page": 1, "limit": 50, "total": 4, "totalPages": 1 }
+  }
+  ```
+- **Errors:** `400 VALIDATION_ERROR`, `401 UNAUTHORIZED`, `403 FORBIDDEN`
+
+### 4. `GET /api/rides/:id`
+- **Auth:** `CUSTOMER` (own ride), `DRIVER` (unassigned `REQUESTED` or assigned to self), `ADMIN` (any ride)
+- **Success (`200 OK`):**
+  ```json
+  {
+    "success": true,
+    "data": {
+      "ride": { /* RideDto */ },
+      "statusHistory": [
+        {
+          "id": "...",
+          "rideId": "...",
+          "previousStatus": null,
+          "newStatus": "REQUESTED",
+          "timestamp": "2026-12-22T12:30:00.000Z",
+          "changedBy": { "id": "...", "name": "Demo Customer", "role": "CUSTOMER" }
+        }
+      ]
+    }
+  }
+  ```
+- **Errors:** `400 VALIDATION_ERROR`, `401 UNAUTHORIZED`, `403 FORBIDDEN`, `404 NOT_FOUND`
+
+### 5. `POST /api/rides/:id/accept`
+- **Auth:** `DRIVER` (`Bearer JWT`)
+- **Request Body:** None
+- **Success (`200 OK`):**
+  ```json
+  {
+    "success": true,
+    "message": "Ride accepted.",
+    "data": { "ride": { /* RideDto with status: "ACCEPTED" */ } }
+  }
+  ```
+- **Errors:** `400 VALIDATION_ERROR`, `401 UNAUTHORIZED`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 CONFLICT_RIDE_NOT_AVAILABLE | CONFLICT_RIDE_ALREADY_ACCEPTED | CONFLICT_DRIVER_HAS_ACTIVE_RIDE`
+
+### 6. `PATCH /api/rides/:id/status`
+- **Auth:** `DRIVER` (assigned driver only)
+- **Request Body:**
+  ```json
+  { "status": "DRIVER_ARRIVING" }
+  ```
+  *(Allowed values: `DRIVER_ARRIVING`, `STARTED`, `COMPLETED`, strictly step-by-step.)*
+- **Success (`200 OK`):**
+  ```json
+  {
+    "success": true,
+    "message": "Ride status updated.",
+    "data": { "ride": { /* RideDto */ } }
+  }
+  ```
+- **Errors:** `400 VALIDATION_ERROR`, `401 UNAUTHORIZED`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 CONFLICT_INVALID_TRANSITION`
+
+### 7. `POST /api/rides/:id/cancel`
+- **Auth:** `CUSTOMER` (ride owner only)
+- **Request Body:** None
+- **Success (`200 OK`):**
+  ```json
+  {
+    "success": true,
+    "message": "Ride cancelled.",
+    "data": { "ride": { /* RideDto with status: "CANCELLED" */ } }
+  }
+  ```
+- **Errors:** `400 VALIDATION_ERROR`, `401 UNAUTHORIZED`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 CONFLICT_CANNOT_CANCEL`
+
+### 8. `GET /api/admin/metrics`
+- **Auth:** `ADMIN` (`Bearer JWT`)
+- **Query Params:** Optional `dateFrom`, `dateTo` (`YYYY-MM-DD`, half-open UTC range)
+- **Success (`200 OK`):**
+  ```json
+  {
+    "success": true,
+    "data": {
+      "totalRides": 4,
+      "requestedRides": 1,
+      "activeRides": 1,
+      "completedRides": 1,
+      "cancelledRides": 1,
+      "statusBreakdown": {
+        "REQUESTED": 1,
+        "ACCEPTED": 1,
+        "DRIVER_ARRIVING": 0,
+        "STARTED": 0,
+        "COMPLETED": 1,
+        "CANCELLED": 1
+      },
+      "totalCompletedRevenue": 326
+    }
+  }
+  ```
+- **Errors:** `400 VALIDATION_ERROR`, `401 UNAUTHORIZED`, `403 FORBIDDEN`
+
+*Additional endpoints: `GET /api/health` (public DB check), `GET /api/auth/me` (authenticated profile), `POST /api/auth/logout` (stateless logout contract), `GET /api/admin/users` (`ADMIN` user directory).*
+
+---
+
+## Deployment Instructions (Neon, Render, Vercel)
 
 1. **Database (Neon PostgreSQL):**
-   - Provision a Neon project and copy both the **pooled** connection string (`DATABASE_URL`, `-pooler` host, `?sslmode=require`) and the **direct** unpooled connection string (`DIRECT_URL`, `?sslmode=require`).
+   - Create a Neon project and copy both the **pooled** URL (`DATABASE_URL`, `-pooler` host, `?sslmode=require`) and the **direct** unpooled URL (`DIRECT_URL`, `?sslmode=require`).
 2. **Backend (Render Web Service):**
    - Root Directory: `backend`
    - Build Command: `npm install && npm run build && npm run db:deploy`
    - Start Command: `npm run start`
-   - Environment Variables: `NODE_ENV=production`, `DATABASE_URL` (Neon pooled), `DIRECT_URL` (Neon direct), `JWT_SECRET` (marked Secret, freshly generated 32+ chars), `JWT_EXPIRES_IN=1h`, `CLIENT_URL` (exact Vercel HTTPS origin, no trailing `/`), `TRUST_PROXY=true`.
+   - Environment Variables: `NODE_ENV=production`, `DATABASE_URL` (Neon pooled), `DIRECT_URL` (Neon direct), `JWT_SECRET` (random 32+ chars), `JWT_EXPIRES_IN=1h`, `CLIENT_URL` (exact Vercel HTTPS origin, no trailing `/`), `TRUST_PROXY=true`.
    - Do **not** upload `backend/.env` or run `prisma migrate reset` / `prisma db push` in production.
 3. **Frontend (Vercel):**
    - Root Directory: `frontend`
    - Build Command: `npm run build`
    - Output Directory: `dist`
-   - Environment Variables: **only** `VITE_API_URL=https://<your-render-service>.onrender.com/api` (never add `DATABASE_URL`, `DIRECT_URL`, or `JWT_SECRET`).
-   - SPA routing is handled by `frontend/vercel.json` (rewrites non-asset routes to `/index.html`).
-   - Because Vite inlines `VITE_*` variables at **build time**, trigger a redeploy whenever `VITE_API_URL` changes.
+   - Environment Variable: `VITE_API_URL=https://<your-render-service>.onrender.com/api` (never add DB URLs or `JWT_SECRET`).
+   - SPA routing is handled by `frontend/vercel.json`. Rebuild whenever `VITE_API_URL` changes.
 
-## Development Commands
+---
 
-Run from `fleetflow/`:
+## Assumptions
 
-| Command | Description |
-| :--- | :--- |
-| `npm run install:all` | Install dependencies inside `frontend/` and `backend/` independently |
-| `npm run dev` | Run both backend (`:4000`) and frontend (`:5173`) dev servers together |
-| `npm run dev:backend` | Run only the Express backend dev server (`tsx watch`) |
-| `npm run dev:frontend` | Run only the Vite frontend dev server |
-| `npm run typecheck` | Run TypeScript type checks in both applications |
-| `npm run lint` / `npm run lint:fix` | Run ESLint across both applications |
-| `npm run format` / `npm run format:check` | Run Prettier across both applications |
-| `npm run build` | Build backend (`dist/`) and frontend (`dist/`) |
-| `npm run db:validate` | Validate `backend/prisma/schema.prisma` |
-| `npm run db:generate` | Generate Prisma Client |
-| `npm run db:migrate` | Run `prisma migrate dev` (development only) |
-| `npm run db:deploy` | Apply committed migrations (`prisma migrate deploy`) |
-| `npm run db:studio` | Open Prisma Studio |
-| `npm run db:seed` | Run idempotent demo seed (`backend/prisma/seed.ts`) |
-| `npm run db:check` | Verify PostgreSQL connection and core tables |
+- **Manual distance input:** Customers enter `estimatedDistance` in kilometers directly rather than integrating a third-party Maps/geocoding API (explicitly permitted by the assignment).
+- **Fixed server fare formula:** Fare is calculated server-side as `₹50.00` base + `₹15.00/km` (`BASE_FARE_CENTS=5000`, `PER_KM_RATE_CENTS=1500` in `backend/src/config/env.ts`).
+- **One active ride per driver:** A driver may hold at most one active ride (`ACCEPTED`, `DRIVER_ARRIVING`, or `STARTED`) at a time, enforced by `uq_rides_driver_single_active`.
+- **UTC date filtering:** Admin `dateFrom` and `dateTo` filters evaluate `requested_at` over half-open UTC day boundaries `[dateFrom 00:00Z, dateTo + 1 day 00:00Z)`.
+- **Tab-scoped sessions:** Bearer JWTs are stored in `sessionStorage` so each browser tab can independently test Customer, Driver, and Admin portals without cross-tab overwrites.
 
-### Health Check
+## Features Not Completed
 
-```bash
-curl http://localhost:4000/api/health
-```
+Optional features from Section 7 of the assignment were intentionally omitted to keep the core platform focused and reliable:
 
-Expected response when PostgreSQL is reachable (`200 OK`):
+- **Real-time WebSockets / SSE push updates:** Implemented with TanStack Query polling (`5s` on active rides/queues, `15s` on admin views); SSE/WebSockets with Redis Pub/Sub is the planned scale-out path.
+- **Interactive Maps / Live GPS Tracking:** No Google Maps/OpenStreetMap display or driver coordinate streaming.
+- **Payments, Promo Codes, OTP & Notifications:** No payment gateway/webhooks, promo codes, OTP login, or email/queue notifications.
+- **User Registration / Password Reset UI:** Accounts are provisioned via `prisma/seed.ts` (or directly in PostgreSQL).
+- **Frontend Component Test Suite & CI/CD Pipeline:** Automated tests cover backend unit/integration/DB layers (`72` tests); no Vitest/React Testing Library UI suite or GitHub Actions workflow is configured.
 
-```json
-{
-  "success": true,
-  "message": "FleetFlow API is running"
-}
-```
+## Known Limitations
 
-## Implemented Features & API Overview
+- **Stateless JWT logout:** `POST /api/auth/logout` clears client `sessionStorage` and TanStack Query cache; issued tokens remain valid until `exp` unless a server-side token blocklist/refresh-token rotation is added.
+- **In-memory login rate limiting:** `express-rate-limit` uses default process memory; multi-instance backend deployments require a shared Redis store.
+- **Frontend bundle chunking:** Vite reports a >500 kB minified chunk warning (`~660 kB` / `~188 kB` gzip) because role workspace pages are eagerly bundled.
 
-### Role Workspaces
-- **Customer (`/customer`):** Request rides with server-calculated fare (`50.00` base + `15.00/km`), view own bookings and status history timeline, cancel pre-`STARTED` rides, and prevent duplicate submissions via `Idempotency-Key` + SHA-256 request fingerprinting.
-- **Driver (`/driver`):** View `REQUESTED` rides, accept a ride atomically (preventing concurrent double-acceptance and enforcing max 1 active ride per driver via DB partial unique index), and progress assigned rides (`ACCEPTED → DRIVER_ARRIVING → STARTED → COMPLETED`).
-- **Admin (`/admin`):** View all bookings with status, driver, customer, date-range, and search filters, inspect ride/history details, and view operational counts and completed-ride revenue.
+---
 
-### API Endpoints (`/api`)
+## Documentation Links
 
-| Method & Path | Auth / Role | Purpose |
-| :--- | :--- | :--- |
-| `GET /api/health` | Public | Verifies API and PostgreSQL connectivity (`SELECT 1`) |
-| `POST /api/auth/login` | Public (rate-limited) | Email/password login returning `HS256` JWT |
-| `GET /api/auth/me` | Authenticated | Returns current user profile from PostgreSQL |
-| `POST /api/auth/logout` | Public | Stateless logout contract |
-| `POST /api/rides` | `CUSTOMER` | Create ride (supports `Idempotency-Key`) |
-| `GET /api/rides` | `CUSTOMER` \| `DRIVER` \| `ADMIN` | Role-scoped ride listing with filters & pagination |
-| `GET /api/rides/:id` | `CUSTOMER` \| `DRIVER` \| `ADMIN` | Ride detail + `ride_status_history` (ownership-checked) |
-| `POST /api/rides/:id/accept` | `DRIVER` | Atomic ride acceptance inside DB transaction |
-| `PATCH /api/rides/:id/status` | `DRIVER` | Step-by-step lifecycle transition (`409` on invalid transition) |
-| `POST /api/rides/:id/cancel` | `CUSTOMER` | Cancel own pre-`STARTED` ride (`409` otherwise) |
-| `GET /api/admin/metrics` | `ADMIN` | Operational ride counts & completed-ride revenue |
-| `GET /api/admin/users` | `ADMIN` | Role-filtered user list with ride counts |
-
-### Demo Accounts (Local Development)
-
-`npm run db:seed` creates three idempotent demo accounts (`customer@fleetflow.demo`, `driver@fleetflow.demo`, `admin@fleetflow.demo`). Set `DEMO_USER_PASSWORD` in `backend/.env` before seeding (required when `NODE_ENV=production`; never commit passwords).
-
-### Known Limitations
-
-- **Polling instead of WebSockets/SSE:** TanStack Query polls active views periodically; real-time push is deferred.
-- **Manual distance input:** Customers enter `estimatedDistance` manually rather than integrating a third-party Maps/geocoding API.
-- **In-memory rate limiting:** `express-rate-limit` uses the default in-memory store (scoped to a single backend instance; use a Redis store for multi-instance horizontal scaling).
-
-## VS Code Setup
-
-Open the `fleetflow/` folder directly in VS Code. Recommended extensions are declared in `.vscode/extensions.json`, and `.vscode/settings.json` enables separate ESLint working directories for `frontend/` and `backend/`, Prettier format-on-save, ESLint auto-fix on save, and LF line endings.
-
-## Documentation
-
-- [docs/architecture.md](docs/architecture.md) — system overview, frontend/backend/DB architecture, request-response flow, planned auth/RBAC, ride lifecycle, and key technical decisions.
-- [docs/database-design.md](docs/database-design.md) — `User`, `Ride`, and `RideStatusHistory` entities, ER diagram, foreign keys, indexes, and data integrity constraints.
-- [docs/development-setup.md](docs/development-setup.md) — prerequisites, installation, environment configuration, PostgreSQL setup, migrations, seeding, and app startup.
+- [docs/architecture.md](docs/architecture.md) — system overview, implemented frontend/backend/DB architecture, request-response flows, auth/RBAC, ride lifecycle, and technical decisions.
+- [docs/database-design.md](docs/database-design.md) — `User`, `Ride`, and `RideStatusHistory` schema, applied migrations, foreign keys, indexes, constraints, and concurrency rules.
+- [docs/development-setup.md](docs/development-setup.md) — detailed local installation, environment configuration, Docker PostgreSQL setup, and troubleshooting.
+- [docs/FLEETFLOW_20_SCREENSHOT_VERIFICATION_REPORT.md](docs/FLEETFLOW_20_SCREENSHOT_VERIFICATION_REPORT.md) — 20-screenshot visual and functional audit report.

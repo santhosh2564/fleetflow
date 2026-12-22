@@ -2,8 +2,8 @@
 
 > **Database / ORM:** PostgreSQL + Prisma ORM `6.19.3`  
 > **Schema Source:** [backend/prisma/schema.prisma](../backend/prisma/schema.prisma)  
-> **Initial Migration:** [backend/prisma/migrations/20261221114500_init/migration.sql](../backend/prisma/migrations/20261221114500_init/migration.sql)  
-> **Current Status:** Schema validated (`prisma validate`), Prisma Client generated, and initial migration SQL prepared offline. **Live migration and seed execution are pending a running PostgreSQL server.**
+> **Applied Migrations:** [20261221114500_init](../backend/prisma/migrations/20261221114500_init/migration.sql), [20261221124500_add_ride_idempotency](../backend/prisma/migrations/20261221124500_add_ride_idempotency/migration.sql)  
+> **Current Status:** Schema validated, both migrations applied to PostgreSQL (`prisma migrate status` up to date), and demo accounts/sample rides seeded via `npm run db:seed`.
 
 ---
 
@@ -37,6 +37,8 @@ erDiagram
         ride_status status "default REQUESTED"
         timestamptz requested_at "UTC"
         varchar_500 notes "NULL optional"
+        varchar_100 idempotency_key "NULL optional"
+        char_64 request_fingerprint "NULL SHA-256"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -94,6 +96,8 @@ Maps to table **`rides`**. Stores each ride booking, its current lifecycle state
 | `status` | `status` | `ride_status` | `NOT NULL`, `DEFAULT 'REQUESTED'` | Current ride lifecycle state. |
 | `requestedAt` | `requested_at` | `TIMESTAMPTZ(3)` | `NOT NULL` | Customer's requested pickup date/time in UTC. |
 | `notes` | `notes` | `VARCHAR(500)` | `NULL` | Optional pickup instructions/notes. |
+| `idempotencyKey` | `idempotency_key` | `VARCHAR(100)` | `NULL` | Optional client `Idempotency-Key` (composite unique with `customer_id`; added in `20261221124500_add_ride_idempotency`). |
+| `requestFingerprint` | `request_fingerprint` | `CHAR(64)` | `NULL` | SHA-256 hex digest of canonical booking payload to detect mismatched key reuse (`409 IDEMPOTENCY_KEY_REUSED`). |
 | `createdAt` | `created_at` | `TIMESTAMPTZ(3)` | `NOT NULL`, `DEFAULT CURRENT_TIMESTAMP` | Record creation time (UTC). |
 | `updatedAt` | `updated_at` | `TIMESTAMPTZ(3)` | `NOT NULL`, `@updatedAt` | Last modification time (UTC). |
 
@@ -142,6 +146,7 @@ Maps to table **`ride_status_history`**. Append-only audit log capturing every s
 | `rides` | `idx_rides_created_at` | `(created_at DESC)` | BTREE | Default unfiltered Admin bookings list sorted newest first. |
 | `rides` | `idx_rides_requested_at` | `(requested_at)` | BTREE | Admin pickup-date filtering (`requested_at >= $1 AND requested_at < $2`). |
 | `rides` | `uq_rides_driver_single_active` *(SQL)* | `(driver_id) WHERE status IN ('ACCEPTED','DRIVER_ARRIVING','STARTED')` | PARTIAL UNIQUE | Guarantees at most **one active ride per driver** even under concurrent accepts. |
+| `rides` | `uq_rides_customer_idempotency_key` | `(customer_id, idempotency_key)` | UNIQUE BTREE | Prevents duplicate ride creation on network retries or double-submits while allowing multiple `NULL` keys. |
 | `ride_status_history` | `idx_ride_status_history_ride_timestamp` | `(ride_id, timestamp ASC)` | BTREE | Chronological ride status timeline (`WHERE ride_id = $1 ORDER BY timestamp ASC`). |
 | `ride_status_history` | `idx_ride_status_history_changed_by` | `(changed_by)` | BTREE | FK enforcement index when deleting/checking users and actor-level audit queries. |
 
@@ -167,19 +172,18 @@ Prisma schema syntax does not natively declare `CHECK` constraints, expression i
 - `uq_rides_driver_single_active`: enforces at most one active ride (`ACCEPTED | DRIVER_ARRIVING | STARTED`) per driver
 - `uq_users_email_lower`: prevents case-variant duplicates such as `User@example.com` and `user@example.com`
 
-### 7.2 Transactional & Concurrency Rules (Planned Service Layer)
+### 7.2 Transactional & Concurrency Rules (Implemented Service Layer)
 
-1. **Ride creation:** Insert `rides` (`REQUESTED`, `driver_id = NULL`) and initial `ride_status_history` (`NULL → REQUESTED`) inside one `prisma.$transaction`.
-2. **Duplicate ride acceptance protection:** Execute an atomic conditional update inside `prisma.$transaction`:
+1. **Ride creation (`createRide`):** Checks `(customer_id, idempotency_key)` when `Idempotency-Key` is supplied (comparing SHA-256 `request_fingerprint`), then inserts `rides` (`REQUESTED`, `driver_id = NULL`) and initial `ride_status_history` (`NULL → REQUESTED`) inside one `prisma.$transaction`. Concurrent duplicate `P2002` races on `uq_rides_customer_idempotency_key` are caught and replayed safely.
+2. **Duplicate ride acceptance protection (`acceptRideAtomically`):** Executes an atomic conditional update inside `prisma.$transaction`:
    `UPDATE rides SET driver_id = $driverId, status = 'ACCEPTED', updated_at = NOW() WHERE id = $rideId AND status = 'REQUESTED' AND driver_id IS NULL`.
-   Verify `count === 1` before inserting the history row. Map `count === 0` to `409 Conflict` (or `404` if missing), and map PostgreSQL unique violation `P2002` on `uq_rides_driver_single_active` to `409 Conflict`.
-3. **Status updates & cancellations:** Always include the expected current `status` (or allowed pre-`STARTED` statuses on cancel) and actor ownership (`driverId` or `customerId`) in the conditional `UPDATE ... WHERE` clause, writing the matching history row in the same transaction.
-4. **Revenue & date filtering:** Aggregate completed-ride revenue directly in PostgreSQL using `SUM(estimated_fare) WHERE status = 'COMPLETED'` (coalescing `NULL` to `0.00`). Filter dates using half-open UTC ranges `[dateFrom 00:00Z, (dateTo + 1 day) 00:00Z)`.
+   Verifies `count === 1` before inserting the `REQUESTED → ACCEPTED` history row. Maps `count === 0` to `409 Conflict` (or `404` if missing), and maps PostgreSQL unique violation `P2002` on `uq_rides_driver_single_active` to `409 CONFLICT_DRIVER_HAS_ACTIVE_RIDE`.
+3. **Status updates & cancellations:** `updateRideStatusAtomically` includes `driverId` and expected previous `status` in the conditional `updateMany`, and `cancelLockedRide` acquires a `SELECT … FOR UPDATE` row lock before verifying ownership and pre-`STARTED` status. Both write the matching `ride_status_history` row in the same transaction.
+4. **Revenue & date filtering:** Aggregates completed-ride revenue directly in PostgreSQL using `SUM(estimated_fare) WHERE status = 'COMPLETED'` (coalescing `NULL` to `0.00`). Filters dates using half-open UTC ranges `[dateFrom 00:00Z, (dateTo + 1 day) 00:00Z)`.
 5. **Timestamp discipline:** Prisma's `@updatedAt` runs on ORM mutations (`update`, `updateMany`), **not** raw SQL `UPDATE` statements — any future raw SQL update must explicitly set `updated_at = NOW()`.
 
 ### 7.3 Optional Future Schema Extensions (Not Currently in `schema.prisma`)
 
-- `Ride.idempotencyKey` (nullable, composite unique with `customerId`) + `requestFingerprint` for database-backed duplicate-submission deduplication.
 - `Ride.bookingCode` for shorter human-readable display IDs.
 - `Ride.cancellationReason` or `RideStatusHistory.note` for audit context on cancellations.
 - `User.isActive` for soft account deactivation without hard deletes.
