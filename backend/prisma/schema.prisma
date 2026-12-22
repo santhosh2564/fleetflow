@@ -1,0 +1,103 @@
+// FleetFlow PostgreSQL Schema (Prisma 6)
+// See docs/database-design.md for constraints, indexes, and integrity notes.
+//
+// Post-migration custom SQL invariants recommended for the initial migration file
+// (Prisma schema syntax cannot express CHECK constraints or partial unique indexes):
+//   1. estimated_distance > 0
+//   2. estimated_fare >= 0
+//   3. status / driver_id coherence check
+//   4. ride_status_history.previous_status IS DISTINCT FROM new_status
+//   5. Partial unique index limiting each driver to at most 1 active ride
+//      (ACCEPTED | DRIVER_ARRIVING | STARTED)
+//   6. Case-insensitive unique index on LOWER(users.email)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum UserRole {
+  CUSTOMER
+  DRIVER
+  ADMIN
+
+  @@map("user_role")
+}
+
+enum RideStatus {
+  REQUESTED
+  ACCEPTED
+  DRIVER_ARRIVING
+  STARTED
+  COMPLETED
+  CANCELLED
+
+  @@map("ride_status")
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  name         String   @db.VarChar(120)
+  email        String   @unique @db.VarChar(254)
+  passwordHash String   @map("password_hash") @db.VarChar(255)
+  role         UserRole @default(CUSTOMER)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  customerRides Ride[]              @relation("CustomerRides")
+  driverRides   Ride[]              @relation("DriverRides")
+  statusChanges RideStatusHistory[] @relation("StatusChangesByUser")
+
+  @@index([role, name], map: "idx_users_role_name")
+  @@map("users")
+}
+
+model Ride {
+  id                String     @id @default(uuid()) @db.Uuid
+  customerId        String     @map("customer_id") @db.Uuid
+  driverId          String?    @map("driver_id") @db.Uuid
+  pickup            String     @db.VarChar(255)
+  destination       String     @db.VarChar(255)
+  estimatedDistance Decimal    @map("estimated_distance") @db.Decimal(8, 2)
+  estimatedFare     Decimal    @map("estimated_fare") @db.Decimal(10, 2)
+  status            RideStatus @default(REQUESTED)
+  requestedAt        DateTime   @map("requested_at") @db.Timestamptz(3)
+  notes              String?    @db.VarChar(500)
+  idempotencyKey     String?    @map("idempotency_key") @db.VarChar(100)
+  requestFingerprint String?    @map("request_fingerprint") @db.Char(64)
+  createdAt          DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  customer      User                @relation("CustomerRides", fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  driver        User?               @relation("DriverRides", fields: [driverId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  statusHistory RideStatusHistory[]
+
+  @@unique([customerId, idempotencyKey], map: "uq_rides_customer_idempotency_key")
+  @@index([status, createdAt(sort: Desc)], map: "idx_rides_status_created_at")
+  @@index([customerId, createdAt(sort: Desc)], map: "idx_rides_customer_created_at")
+  @@index([driverId, status, createdAt(sort: Desc)], map: "idx_rides_driver_status_created_at")
+  @@index([createdAt(sort: Desc)], map: "idx_rides_created_at")
+  @@index([requestedAt], map: "idx_rides_requested_at")
+  @@map("rides")
+}
+
+model RideStatusHistory {
+  id             String      @id @default(uuid()) @db.Uuid
+  rideId         String      @map("ride_id") @db.Uuid
+  previousStatus RideStatus? @map("previous_status")
+  newStatus      RideStatus  @map("new_status")
+  changedBy      String      @map("changed_by") @db.Uuid
+  timestamp      DateTime    @default(now()) @db.Timestamptz(3)
+
+  ride          Ride @relation(fields: [rideId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  changedByUser User @relation("StatusChangesByUser", fields: [changedBy], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([rideId, timestamp(sort: Asc)], map: "idx_ride_status_history_ride_timestamp")
+  @@index([changedBy], map: "idx_ride_status_history_changed_by")
+  @@map("ride_status_history")
+}
