@@ -17,7 +17,7 @@ To stay maintainable and appropriate for an 8–12 hour full-stack build, the pl
 | Layer / Feature | Status | Notes |
 | :--- | :--- | :--- |
 | Repository scaffold, scripts, ESLint, Prettier, VS Code config | **Implemented** | Root `scripts/dev.mjs` runs both servers concurrently without hoisted dependencies. |
-| Frontend workspaces (Public, Login, Customer, Driver, Admin) | **Implemented** | React Router v8 + TanStack Query + React Hook Form + Zod + `vercel.json` SPA rewrites. |
+| Frontend workspaces (Public, Login, Customer, Driver, Admin) | **Implemented** | React Router v8 + TanStack Query + React Hook Form + Zod + `frontend/netlify.toml` (and `vercel.json`) SPA rewrites. |
 | Backend API (Express 5, Helmet, CORS, rate limit, Zod, `/api/health`) | **Implemented** | Modular monolith with centralized error handling and structured logging. |
 | Environment management (`CLIENT_URL`, `VITE_API_URL`, `JWT_SECRET`, `DIRECT_URL`) | **Implemented** | Fail-fast Zod validation on backend; `envPrefix: 'VITE_'` guard on frontend; Neon pooled/direct support. |
 | Prisma schema, migrations (`init`, `add_ride_idempotency`), seed script | **Implemented** | `directUrl` configured for Neon; `CHECK` constraints and partial unique index enforced in PostgreSQL. |
@@ -25,7 +25,7 @@ To stay maintainable and appropriate for an 8–12 hour full-stack build, the pl
 | RBAC enforcement & resource ownership checks | **Implemented** | Middleware `authenticate` + `authorize` plus service-layer ownership checks. |
 | Ride booking, listing, atomic accept, lifecycle transitions, cancellation | **Implemented** | Transaction-safe state machine, `Idempotency-Key` + SHA-256 fingerprint deduplication, append-only `ride_status_history`. |
 | Admin dashboard metrics & multi-filter bookings view | **Implemented** | Role-restricted `/api/admin/metrics` and `/api/admin/users` plus paginated/filtered `/api/rides`. |
-| Automated test suite (Vitest + Supertest) | **Implemented** | 72 unit and integration tests covering fare, JWT, lifecycle, auth, RBAC, rate limiting, concurrency, and DB constraints. |
+| Automated test suite (Vitest + Supertest) | **Implemented** | 73 unit and integration tests covering fare, JWT, lifecycle, auth, RBAC, rate limiting, concurrency, idempotency, and DB constraints. |
 
 ### High-Level System Architecture
 

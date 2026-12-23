@@ -14,7 +14,7 @@ FleetFlow coordinates ride bookings across three user roles:
 
 - **Frontend:** React `19.3`, TypeScript `~5.9`, Vite `8.4`, Tailwind CSS `4.3`, React Router `8.5`, TanStack Query `5.108`, React Hook Form `7.94`, Zod `4.6`, Lucide React
 - **Backend:** Node.js `22+` (ESM), Express `5.3`, TypeScript `~5.9`, Zod `4.6`, Prisma ORM `6.19`, `jsonwebtoken` (`HS256`), `bcrypt`, `helmet`, `cors`, `express-rate-limit`
-- **Database:** PostgreSQL `15+` (Docker Compose `postgres:16-alpine` locally, Neon PostgreSQL in production)
+- **Database:** PostgreSQL `15+` (Docker Compose `postgres:16-alpine` locally, private Railway PostgreSQL in production)
 - **Testing & Tooling:** Vitest `5.1`, `@vitest/coverage-v8`, Supertest `7.3`, ESLint `10.17`, Prettier `3.10`
 
 ## Architecture Diagram
@@ -152,7 +152,7 @@ npm --prefix backend start
 
 ### 5. Automated Testing & Quality Checks
 
-The backend test suite uses Vitest + Supertest against PostgreSQL (`72` unit and integration tests across `9` files):
+The backend test suite uses Vitest + Supertest against PostgreSQL (`73` unit and integration tests across `9` files):
 
 ```bash
 npm --prefix backend test
@@ -406,22 +406,14 @@ Error responses share a centralized envelope:
 
 ---
 
-## Deployment Instructions (Neon, Render, Vercel)
+## Live Deployment & Production Setup (Netlify + Railway)
 
-1. **Database (Neon PostgreSQL):**
-   - Create a Neon project and copy both the **pooled** URL (`DATABASE_URL`, `-pooler` host, `?sslmode=require`) and the **direct** unpooled URL (`DIRECT_URL`, `?sslmode=require`).
-2. **Backend (Render Web Service):**
-   - Root Directory: `backend`
-   - Build Command: `npm install && npm run build && npm run db:deploy`
-   - Start Command: `npm run start`
-   - Environment Variables: `NODE_ENV=production`, `DATABASE_URL` (Neon pooled), `DIRECT_URL` (Neon direct), `JWT_SECRET` (random 32+ chars), `JWT_EXPIRES_IN=1h`, `CLIENT_URL` (exact Vercel HTTPS origin, no trailing `/`), `TRUST_PROXY=true`.
-   - Do **not** upload `backend/.env` or run `prisma migrate reset` / `prisma db push` in production.
-3. **Frontend (Vercel):**
-   - Root Directory: `frontend`
-   - Build Command: `npm run build`
-   - Output Directory: `dist`
-   - Environment Variable: `VITE_API_URL=https://<your-render-service>.onrender.com/api` (never add DB URLs or `JWT_SECRET`).
-   - SPA routing is handled by `frontend/vercel.json`. Rebuild whenever `VITE_API_URL` changes.
+- **Frontend (Netlify):** `https://fleetflow-ocd4.netlify.app` (`frontend/netlify.toml` builds `npm ci && npm run build` → `dist/` with SPA fallback `/* → /index.html` `200`, configured with `VITE_API_URL=https://fleetflow-backend-production-8488360b.up.railway.app/api`).
+- **Backend (Railway):** `https://fleetflow-backend-production-8488360b.up.railway.app` (`fleetflow-backend` service in `production` with `rootDirectory: backend`, `preDeployCommand: ["npm run db:deploy"]`, `startCommand: "npm run start"`, `healthcheckPath: "/api/health"`, `CLIENT_URL=https://fleetflow-ocd4.netlify.app`, `TRUST_PROXY=true`).
+- **Database (Railway PostgreSQL):** Private-only `Postgres` service (no public domain or TCP proxy), accessed via private network `DATABASE_URL` / `DIRECT_URL`.
+- Do **not** commit `.env` files, embed `DATABASE_URL` / `JWT_SECRET` in `frontend/`, or run `prisma migrate reset` / `prisma db push` in production.
+
+> *(The codebase also remains compatible with Neon PostgreSQL, Render, and `frontend/vercel.json` for Vercel deployments.)*
 
 ---
 
@@ -441,7 +433,7 @@ Optional features from Section 7 of the assignment were intentionally omitted to
 - **Interactive Maps / Live GPS Tracking:** No Google Maps/OpenStreetMap display or driver coordinate streaming.
 - **Payments, Promo Codes, OTP & Notifications:** No payment gateway/webhooks, promo codes, OTP login, or email/queue notifications.
 - **User Registration / Password Reset UI:** Accounts are provisioned via `prisma/seed.ts` (or directly in PostgreSQL).
-- **Frontend Component Test Suite & CI/CD Pipeline:** Automated tests cover backend unit/integration/DB layers (`72` tests); no Vitest/React Testing Library UI suite or GitHub Actions workflow is configured.
+- **Features not completed / skipped:** Automated tests cover backend unit/integration/DB layers (`73` tests); no Vitest/React Testing Library UI suite or GitHub Actions workflow is configured.
 
 ## Known Limitations
 
@@ -456,4 +448,5 @@ Optional features from Section 7 of the assignment were intentionally omitted to
 - [docs/architecture.md](docs/architecture.md) — system overview, implemented frontend/backend/DB architecture, request-response flows, auth/RBAC, ride lifecycle, and technical decisions.
 - [docs/database-design.md](docs/database-design.md) — `User`, `Ride`, and `RideStatusHistory` schema, applied migrations, foreign keys, indexes, constraints, and concurrency rules.
 - [docs/development-setup.md](docs/development-setup.md) — detailed local installation, environment configuration, Docker PostgreSQL setup, and troubleshooting.
+- [docs/FINAL_SUBMISSION_REPORT.md](docs/FINAL_SUBMISSION_REPORT.md) — final assignment compliance audit, production E2E verification, security checks, and remaining handoff steps.
 - [docs/FLEETFLOW_20_SCREENSHOT_VERIFICATION_REPORT.md](docs/FLEETFLOW_20_SCREENSHOT_VERIFICATION_REPORT.md) — 20-screenshot visual and functional audit report.
