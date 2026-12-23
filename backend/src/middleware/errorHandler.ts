@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import type { NextFunction, Request, Response } from 'express';
 import { ZodError } from 'zod';
 import { env } from '../config/index.js';
@@ -63,6 +64,26 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
       413,
       'PAYLOAD_TOO_LARGE',
       'Request payload exceeds the allowed size limit.',
+      undefined,
+      requestId,
+    );
+    return;
+  }
+
+  if (
+    err instanceof Prisma.PrismaClientKnownRequestError &&
+    (err.code === 'P2024' || err.code === 'P2028')
+  ) {
+    if (!env.isTest) {
+      console.error(
+        `[${new Date().toISOString()}] Transient Prisma error ${err.code} (reqId=${requestId})`,
+      );
+    }
+    sendError(
+      res,
+      503,
+      'DATABASE_UNAVAILABLE',
+      'Database is temporarily busy. Please try again.',
       undefined,
       requestId,
     );

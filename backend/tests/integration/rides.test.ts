@@ -242,7 +242,57 @@ describe('POST /api/rides — creation, server fare, validation, and idempotency
       .set('Idempotency-Key', key)
       .send({ ...payload, estimatedDistance: 99 });
     expect(mismatchRes.status).toBe(409);
-    expect(mismatchRes.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
+    expect(mismatchRes.body.error.code).toBe('CONFLICT_IDEMPOTENCY_KEY_REUSED');
+  });
+
+  it('rejects concurrent and sequential mismatched idempotency key reuse with 409 without creating extra rides', async () => {
+    const key = `idem-mismatch-${randomUUID()}`;
+    const originalPayload = validRidePayload({
+      pickup: 'Metro Central North',
+      destination: 'Airport Terminal 1',
+      estimatedDistance: 10.5,
+    });
+    const mismatchedPayload = {
+      ...originalPayload,
+      estimatedDistance: 22.0,
+    };
+
+    const [resA, resB] = await Promise.all([
+      request(app)
+        .post('/api/rides')
+        .set('Authorization', `Bearer ${customerAToken}`)
+        .set('Idempotency-Key', key)
+        .send(originalPayload),
+      request(app)
+        .post('/api/rides')
+        .set('Authorization', `Bearer ${customerAToken}`)
+        .set('Idempotency-Key', key)
+        .send(mismatchedPayload),
+    ]);
+
+    const sortedStatuses = [resA.status, resB.status].sort();
+    expect(sortedStatuses).toEqual([201, 409]);
+
+    const conflictRes = resA.status === 409 ? resA : resB;
+    const winnerRes = resA.status === 201 ? resA : resB;
+    expect(conflictRes.body.error.code).toBe('CONFLICT_IDEMPOTENCY_KEY_REUSED');
+
+    const followUpMismatch = await request(app)
+      .post('/api/rides')
+      .set('Authorization', `Bearer ${customerAToken}`)
+      .set('Idempotency-Key', key)
+      .send({
+        ...(winnerRes.body.data.ride.estimatedDistance === 10.5
+          ? mismatchedPayload
+          : originalPayload),
+      });
+    expect(followUpMismatch.status).toBe(409);
+    expect(followUpMismatch.body.error.code).toBe('CONFLICT_IDEMPOTENCY_KEY_REUSED');
+
+    const persistedCount = await prisma.ride.count({
+      where: { customerId: customerA.id, idempotencyKey: key },
+    });
+    expect(persistedCount).toBe(1);
   });
 });
 

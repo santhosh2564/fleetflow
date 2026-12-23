@@ -197,7 +197,7 @@ npm run format:check
 - **Invalid transitions:** Skipping steps (e.g., `REQUESTED → COMPLETED`, `ACCEPTED → COMPLETED`) or reversing transitions returns `409 CONFLICT_INVALID_TRANSITION` (or `403` for unassigned drivers) without modifying the database.
 - **Audit history:** Every valid creation and state transition appends an immutable row to `ride_status_history` inside the same PostgreSQL transaction as the `rides` write.
 - **Atomic ride acceptance:** `POST /api/rides/:id/accept` executes an atomic conditional update (`WHERE id = $id AND status = 'REQUESTED' AND driver_id IS NULL`) inside `prisma.$transaction`. Under concurrent requests, only one driver receives `200 OK`; competing drivers receive `409 CONFLICT_RIDE_NOT_AVAILABLE`. A PostgreSQL partial unique index (`uq_rides_driver_single_active`) also enforces at most one active ride (`ACCEPTED | DRIVER_ARRIVING | STARTED`) per driver.
-- **Duplicate submission protection:** The UI disables the submit button while pending and attaches an `Idempotency-Key` header. The backend persists `(customer_id, idempotency_key)` with a SHA-256 `request_fingerprint` so identical retries replay `200` (`idempotentReplay: true`) and mismatched payloads return `409 IDEMPOTENCY_KEY_REUSED`.
+- **Duplicate submission protection:** The UI disables the submit button while pending and attaches an `Idempotency-Key` header. The backend persists `(customer_id, idempotency_key)` with a SHA-256 `request_fingerprint` so identical retries replay `200` (`idempotentReplay: true`) and mismatched payloads return `409 CONFLICT_IDEMPOTENCY_KEY_REUSED`.
 
 ---
 
@@ -288,7 +288,7 @@ Error responses share a centralized envelope:
     }
   }
   ```
-- **Errors:** `400 VALIDATION_ERROR`, `401 UNAUTHORIZED`, `403 FORBIDDEN`, `409 IDEMPOTENCY_KEY_REUSED`
+- **Errors:** `400 VALIDATION_ERROR`, `401 UNAUTHORIZED`, `403 FORBIDDEN`, `409 CONFLICT_IDEMPOTENCY_KEY_REUSED`
 
 ### 3. `GET /api/rides`
 - **Auth:** `CUSTOMER | DRIVER | ADMIN` (`Bearer JWT`)

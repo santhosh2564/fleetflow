@@ -84,7 +84,7 @@ function resolveIdempotentMatch(
   if (existingFingerprint !== expectedFingerprint) {
     throw new ConflictError(
       'This Idempotency-Key was already used with different booking details.',
-      'IDEMPOTENCY_KEY_REUSED',
+      'CONFLICT_IDEMPOTENCY_KEY_REUSED',
     );
   }
 }
@@ -102,21 +102,26 @@ export async function createRide(
   const estimatedFare = calculateEstimatedFare(input.estimatedDistance);
   const requestFingerprint = idempotencyKey ? computeRequestFingerprint(input) : null;
 
-  try {
-    const result = await prisma.$transaction(async (tx) => {
-      if (idempotencyKey && requestFingerprint) {
-        const existing = await ridesRepository.findRideByIdempotencyKey(
-          tx,
-          actor.id,
-          idempotencyKey,
-        );
-        if (existing) {
-          resolveIdempotentMatch(existing.requestFingerprint, requestFingerprint);
-          return { ride: existing.ride, idempotentReplay: true };
-        }
-      }
+  // Check existing idempotency key outside an interactive transaction so replays and
+  // payload mismatches never wait on or consume a BEGIN transaction slot.
+  if (idempotencyKey && requestFingerprint) {
+    const existing = await ridesRepository.findRideByIdempotencyKey(
+      prisma,
+      actor.id,
+      idempotencyKey,
+    );
+    if (existing) {
+      resolveIdempotentMatch(existing.requestFingerprint, requestFingerprint);
+      return {
+        ride: toRideDto(existing.ride, { includeEmails: false }),
+        idempotentReplay: true,
+      };
+    }
+  }
 
-      const created = await ridesRepository.createRideWithHistory(tx, {
+  try {
+    const created = await prisma.$transaction(async (tx) => {
+      return ridesRepository.createRideWithHistory(tx, {
         customerId: actor.id,
         pickup: input.pickup,
         destination: input.destination,
@@ -127,13 +132,11 @@ export async function createRide(
         idempotencyKey,
         requestFingerprint,
       });
-
-      return { ride: created, idempotentReplay: false };
     });
 
     return {
-      ride: toRideDto(result.ride, { includeEmails: false }),
-      idempotentReplay: result.idempotentReplay,
+      ride: toRideDto(created, { includeEmails: false }),
+      idempotentReplay: false,
     };
   } catch (error) {
     if (idempotencyKey && requestFingerprint && isUniqueViolation(error)) {

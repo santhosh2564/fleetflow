@@ -12,6 +12,11 @@ function createPrismaClient(): PrismaClient {
         url: env.databaseUrl,
       },
     },
+    // Allow sufficient wait time for private-network transaction acquisition under latency spikes.
+    transactionOptions: {
+      maxWait: 10_000,
+      timeout: 10_000,
+    },
     log: env.isDevelopment ? ['warn', 'error'] : ['error'],
   });
 }

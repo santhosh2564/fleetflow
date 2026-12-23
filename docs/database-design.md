@@ -97,7 +97,7 @@ Maps to table **`rides`**. Stores each ride booking, its current lifecycle state
 | `requestedAt` | `requested_at` | `TIMESTAMPTZ(3)` | `NOT NULL` | Customer's requested pickup date/time in UTC. |
 | `notes` | `notes` | `VARCHAR(500)` | `NULL` | Optional pickup instructions/notes. |
 | `idempotencyKey` | `idempotency_key` | `VARCHAR(100)` | `NULL` | Optional client `Idempotency-Key` (composite unique with `customer_id`; added in `20261221124500_add_ride_idempotency`). |
-| `requestFingerprint` | `request_fingerprint` | `CHAR(64)` | `NULL` | SHA-256 hex digest of canonical booking payload to detect mismatched key reuse (`409 IDEMPOTENCY_KEY_REUSED`). |
+| `requestFingerprint` | `request_fingerprint` | `CHAR(64)` | `NULL` | SHA-256 hex digest of canonical booking payload to detect mismatched key reuse (`409 CONFLICT_IDEMPOTENCY_KEY_REUSED`). |
 | `createdAt` | `created_at` | `TIMESTAMPTZ(3)` | `NOT NULL`, `DEFAULT CURRENT_TIMESTAMP` | Record creation time (UTC). |
 | `updatedAt` | `updated_at` | `TIMESTAMPTZ(3)` | `NOT NULL`, `@updatedAt` | Last modification time (UTC). |
 

@@ -122,7 +122,10 @@ export function CreateRidePage() {
           }
         }
         // Reset key if backend reported payload mismatch so the next corrected submit succeeds.
-        if (error.code === 'IDEMPOTENCY_KEY_REUSED') {
+        if (
+          error.code === 'CONFLICT_IDEMPOTENCY_KEY_REUSED' ||
+          error.code === 'IDEMPOTENCY_KEY_REUSED'
+        ) {
           setIdempotencyKey(generateIdempotencyKey());
         }
         setSubmitError(error.message);
