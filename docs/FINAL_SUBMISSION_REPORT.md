@@ -11,7 +11,7 @@
 | Deliverable | Target | Verified Status |
 | :--- | :--- | :--- |
 | **GitHub Repository** | `https://github.com/santhosh2564/fleetflow` | Accessible (`HTTP 200`), branch `master`, fix commit `4885d33` |
-| **Live Frontend (Netlify)** | `https://fleetflow-ocd4.netlify.app` | Live (`HTTP 200`), SPA deep-link `/admin/dashboard` returns `200` |
+| **Live Frontend (Netlify)** | `https://fleetflow-ocd4.netlify.app` | Live (`HTTP 200`), deploy `6b2bc05a0f3137a5799bb483` (`index-B544cjwV.js`), SPA deep routes return `200`, includes `4885d33` `CONFLICT_IDEMPOTENCY_KEY_REUSED` handling |
 | **Live Backend (Railway)** | `https://fleetflow-backend-production-8488360b.up.railway.app` | Live (`HTTP 200` at `/api/health`), deployment `52a32d37-ec39-4d2b-b1f3-984632b582a8` (`SUCCESS`) |
 | **Production Database (Railway Postgres)** | `Postgres` (`production` environment) | `● Online`, private-network only (`Domains: none`, `TCP proxies: none`) |
 
@@ -90,23 +90,36 @@ Executed against live `https://fleetflow-backend-production-8488360b.up.railway.
 
 ---
 
-## 7. Demo-Account Provisioning Instructions (Phase 3 — Pending Approval)
+## 7. Demo-Account Provisioning Instructions (Phase 3 — Requires Explicit User Approval)
 
-**No passwords are stored in this file or in Git.** Once approved, provision the three evaluator accounts (`customer@fleetflow.demo`, `driver@fleetflow.demo`, `admin@fleetflow.demo`) and 4 sample rides (`REQUESTED`, `ACCEPTED`, `COMPLETED`, `CANCELLED`) safely via interactive Railway SSH:
+**No passwords are stored in this file, GitHub, logs, or command history.** Production account provisioning requires your explicit approval and has **not** been executed (`users: []`, `rides: 0`, `history: 0`).
 
+Compatible with [backend/prisma/seed.ts](../backend/prisma/seed.ts):
+- By default when `NODE_ENV=production` and `SEED_SAMPLE_RIDES` is omitted, `npm run db:seed` creates **only the three evaluator accounts** (`customer@fleetflow.demo`, `driver@fleetflow.demo`, `admin@fleetflow.demo`) and creates **zero sample rides**.
+- Do **not** set `SEED_SAMPLE_RIDES=true` unless sample rides are separately approved.
+
+Once approved, connect via private Railway SSH:
 ```powershell
 cd "C:\Users\santh\Desktop\arioor project\fleetflow"
 railway ssh --service fleetflow-backend --environment production -i "$env:USERPROFILE\.ssh\id_ed25519_fleetflow_tmp"
 ```
 
-Inside the Railway container shell (replace `<YOUR_STRONG_PASSWORD>` locally):
+Inside the Railway container shell, enter a strong password (minimum 8 characters) interactively without echo or shell-history exposure:
 ```sh
-DEMO_USER_PASSWORD='<YOUR_STRONG_PASSWORD>' SEED_SAMPLE_RIDES=true npm run db:seed
-DEMO_USER_PASSWORD='<YOUR_STRONG_PASSWORD>' SEED_SAMPLE_RIDES=true npm run db:seed
+stty -echo
+printf "Enter DEMO_USER_PASSWORD (min 8 chars): "
+IFS= read -r DEMO_USER_PASSWORD
+stty echo
+printf "\n"
+export DEMO_USER_PASSWORD
+npm run db:seed
+unset DEMO_USER_PASSWORD
 exit
 ```
 
-Then remove the temporary SSH key:
+*(Re-running the same seed step is idempotent: `seed.ts` updates only `name`/`role` on existing accounts and never overwrites `passwordHash`.)*
+
+Then remove the temporary SSH key after provisioning and verification complete:
 ```powershell
 railway ssh keys remove "fleetflow-e2e-tmp"
 Remove-Item "$env:USERPROFILE\.ssh\id_ed25519_fleetflow_tmp", "$env:USERPROFILE\.ssh\id_ed25519_fleetflow_tmp.pub" -Force
@@ -118,7 +131,6 @@ railway ssh keys list
 ## 8. Known Limitations
 
 1. **Pending evaluator provisioning & live browser sign-off:** Production `users`, `rides`, and `ride_status_history` currently contain `0` rows until Phase 3 is approved and run.
-2. **Netlify frontend bundle version:** Live Netlify deploy `6b2b88649190eb4a722ddab1` reflects commit `c4741aa` (before commit `4885d33`'s `CreateRidePage.tsx` `CONFLICT_IDEMPOTENCY_KEY_REUSED` key-reset update). Redeploying `frontend/` updates the live bundle cleanly, though existing `409` error display still works.
-3. **Polling instead of WebSockets:** Customer ride details and Driver queues poll every `5s` (`15s` for Admin views), paused on hidden tabs and terminal states.
-4. **Stateless JWT logout & in-memory rate limiter:** `POST /api/auth/logout` clears client `sessionStorage` only (no server token revocation list), and `express-rate-limit` (`10` logins / `15` min / IP) uses single-instance memory rather than Redis.
-5. **No real-time maps/payments/CI:** Manual distance entry is used instead of Google Maps/OpenStreetMap, and Vite emits a `>500 kB` single-chunk warning (`~661 kB` minified / `~188 kB` gzip).
+2. **Polling instead of WebSockets:** Customer ride details and Driver queues poll every `5s` (`15s` for Admin views), paused on hidden tabs and terminal states.
+3. **Stateless JWT logout & in-memory rate limiter:** `POST /api/auth/logout` clears client `sessionStorage` only (no server token revocation list), and `express-rate-limit` (`10` logins / `15` min / IP) uses single-instance memory rather than Redis.
+4. **No real-time maps/payments/CI:** Manual distance entry is used instead of Google Maps/OpenStreetMap, and Vite emits a `>500 kB` single-chunk warning (`~661 kB` minified / `~188 kB` gzip).
